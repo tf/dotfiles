@@ -29,3 +29,7 @@ function bundle-unlink() {
 
 alias bl=bundle-link
 alias bu=bundle-unlink
+
+alias jp='jj-pin'
+alias jpu='jj-unpin'
+alias jpd='jj-pin-diff'

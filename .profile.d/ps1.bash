@@ -68,6 +68,13 @@ __jj_ps1() {
         result+="-"
     fi
 
+    # Pin status
+    local pin
+    pin=$(jj-pin-status 2>/dev/null)
+    if [[ -n "$pin" ]]; then
+        result+=" $pin"
+    fi
+
     echo "[$result]"
 }
 
