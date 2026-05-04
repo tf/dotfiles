@@ -18,3 +18,32 @@ _jj_custom_complete() {
 
     _jj_builtin_complete "$@"
 }
+
+_tuicr_complete() {
+    local cur prev
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    if [[ "$prev" == "-r" || "$prev" == "--revisions" ]]; then
+        local IFS=$'\013'
+        local words=("jj" "log" "-r" "$cur")
+        local space=true
+        if compopt +o nospace 2>/dev/null; then
+            space=false
+        fi
+        COMPREPLY=( $( \
+            _CLAP_IFS="$IFS" \
+            _CLAP_COMPLETE_INDEX=3 \
+            _CLAP_COMPLETE_COMP_TYPE="$COMP_TYPE" \
+            _CLAP_COMPLETE_SPACE="$space" \
+            COMPLETE="bash" \
+            jj -- "${words[@]}" \
+        ) )
+        if [[ $? != 0 ]]; then
+            unset COMPREPLY
+        elif [[ $space == false ]] && [[ "${COMPREPLY-}" =~ [=/:]$ ]]; then
+            compopt -o nospace
+        fi
+    fi
+}
+complete -o nospace -o bashdefault -o nosort -F _tuicr_complete tuicr
