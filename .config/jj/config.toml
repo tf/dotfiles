@@ -1,0 +1,125 @@
+#:schema https://jj-vcs.github.io/jj/latest/config-schema.json
+
+[user]
+name = "Tim Fischbach"
+email = "tfischbach@codevise.de"
+
+[ui]
+editor = "emacsclient --alternate-editor nano"
+
+[merge-tools.difft]
+diff-args = ["--color=always", "$left", "$right"]
+
+[colors]
+"diff removed token" = { bg = "#221111", underline = false }
+"diff added token" = { bg = "#002200", underline = false }
+# "mutable bookmarks" = "cyan"
+# "mutable description" = "black"
+# "immutable bookmarks" = "magenta"
+# "immutable description" = "bright black"
+
+[revsets]
+# log = "(trunk()..@):: | (trunk()..@)- | trunk()"
+
+[aliases]
+s = ["show"]
+l = ["log", "-T", "log_oneline_no_meta"]
+ll = ["log", "-r", "trunk()-..@", "-T", "log_oneline_no_meta"]
+stack = ["log", "-T", "log_oneline_no_meta", "-r", "stack()"]
+
+bsplit = ["util", "exec", "--", "bash", "-c", """
+rev="$1"
+shift
+jj split -r "$rev" -B "$rev" "$@"
+""", ""]
+
+asplit = ["util", "exec", "--", "bash", "-c", """
+rev="$1"
+shift
+jj split -r "$rev" -A "$rev" "$@"
+""", ""]
+
+# Retrunk a series. Typically used as `jj retrunk -s ...`, and notably can be
+# used with open:
+# - jj retrunk -s 'roots(open())'
+retrunk = ["rebase", "-d", "trunk()"]
+
+# Retrunk the current stack of work.
+reheat = ["rebase", "-d", "trunk()", "-s", "roots(trunk()..stack(@))"]
+
+# Bring the closest bookmark up to the closest pushable change
+tug = ["util", "exec", "--", "sh", "-c", """
+if [ "x$1" = "x" ]; then
+  jj bookmark move --from "closest_bookmark(@)" --to "closest_pushable(@)"
+else
+  jj bookmark move --to "closest_pushable(@)" "$@"
+fi
+"""]
+
+# create a pull request using `gh` for a given bookmark or closest_bookmark(@)
+# usage: jj pr [bookmark] [extra gh pr create args...]
+pr = ["util", "exec", "--", "bash", "-c", """
+if [ "x$1" = "x" ]; then
+  bookmark=$(jj log -r 'closest_bookmark(@)' -T 'bookmarks' --no-graph | cut -d ' ' -f 1 | tr -d '*')
+else
+  bookmark="$1"
+  shift
+fi
+owner=$(git remote get-url origin | sed -E 's#.*[:/]([^/]+)/[^/]+(\\.git)?$#\\1#')
+jj git push -b "$bookmark"
+gh pr create -w --head "$owner:$bookmark" "$@"
+""", ""]
+
+# create a bookmark on closest pushable, push it, and open a PR
+# usage: jj prb <bookmark-name> [extra gh pr create args...]
+prb = ["util", "exec", "--", "bash", "-c", """
+bookmark="${1:?usage: jj prb <bookmark-name> [gh-args...]}"
+shift
+if ! jj bookmark list "$bookmark" --no-pager | grep -q "$bookmark"; then
+  jj bookmark create "$bookmark" -r 'closest_pushable(@)'
+fi
+jj pr "$bookmark" "$@"
+""", ""]
+
+up = ["util", "exec", "--", "bash", "-c", """
+jj git fetch --remote 'origin | upstream'
+jj retrunk
+jj simplify-parents
+"""]
+
+[revset-aliases]
+
+'closest_bookmark(to)' = 'heads(::to & bookmarks())'
+'closest_pushable(to)' = 'heads(::to & mutable() & ~description(exact:"") & (~empty() | merges()))'
+
+# stack(x, n) is the set of mutable commits reachable from 'x', with 'n'
+# parents. 'n' is often useful to customize the display and return set for
+# certain operations. 'x' can be used to target the set of 'roots' to traverse,
+# e.g. @ is the current stack.
+'stack()' = 'ancestors(reachable(@, mutable()), 2)'
+'stack(x)' = 'ancestors(reachable(x, mutable()), 2)'
+'stack(x, n)' = 'ancestors(reachable(x, mutable()), n)'
+
+# The current set of "open" works. It is defined as:
+#
+# - given the set of commits not in trunk, that are written by me,
+# - calculate the given stack() for each of those commits
+#
+# n = 1, meaning that nothing from `trunk()` is included, so all resulting
+# commits are mutable by definition.
+'open()' = 'stack(trunk().. & mine(), 1)'
+
+
+[template-aliases]
+log_oneline_no_meta = '''
+separate(" ",
+  label("change_id", change_id.shortest(8)),
+  label(if(current_working_copy, "working_copy"), working_copies),
+  bookmarks,
+  if(empty, label(if(current_working_copy, "working_copy empty", "empty"), "(empty)")),
+  description.first_line()
+)
+'''
+
+[remotes.origin]
+auto-track-bookmarks = "glob:*"
