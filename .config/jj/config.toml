@@ -108,8 +108,14 @@ jj simplify-parents
 
 [revset-aliases]
 
+# Changes deliberately kept local (e.g. the pageflow local-checkout link).
+# Blocked by git.private-commits below.
+'private()' = 'description(glob:"private:*")'
+
+# A bookmark moved onto a descendant of a private change could never be pushed,
+# so closest_pushable stops below the lowest private change.
 'closest_bookmark(to)' = 'heads(::to & bookmarks())'
-'closest_pushable(to)' = 'heads(::to & mutable() & ~description(exact:"") & (~empty() | merges()))'
+'closest_pushable(to)' = 'heads(::to & mutable() & ~description(exact:"") & ~(private()::) & (~empty() | merges()))'
 
 # stack(x, n) is the set of mutable commits reachable from 'x', with 'n'
 # parents. 'n' is often useful to customize the display and return set for
@@ -142,3 +148,6 @@ separate(" ",
 
 [remotes.origin]
 auto-track-bookmarks = "glob:*"
+
+[git]
+private-commits = 'private()'
