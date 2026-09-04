@@ -6,7 +6,7 @@ usage() {
 Usage: ww <command> [args]
 
 Commands:
-  add [-r rev] <name>  Create a new workspace
+  add [-r rev] <name>  Create a new workspace and bookmark
   list          List workspaces
   remove <name> Remove a workspace
   claude <name> Run claude in workspace
@@ -204,6 +204,9 @@ cmd_add() {
   else
     jj workspace add "$workspace_path" --name "$name"
   fi
+
+  echo "Creating bookmark '$name'"
+  (cd "$workspace_path" && jj bookmark create "$name" -r @)
 
   copy_items "$(get_main_root)" "$workspace_path"
 
