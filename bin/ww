@@ -1,0 +1,408 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  cat <<EOF
+Usage: ww <command> [args]
+
+Commands:
+  add [-r rev] <name>  Create a new workspace
+  list          List workspaces
+  remove <name> Remove a workspace
+  claude <name> Run claude in workspace
+  shell <name>  Open subshell in workspace (exit to return)
+  find <name>   Print workspace path
+  update-stale <name>  Update stale workspace
+  retrunk <name>       Rebase workspace stack onto trunk
+  tug <name>           Move workspace bookmark to closest pushable commit
+  push <name>          Push workspace bookmark
+  pr <name>            Create PR for workspace bookmark
+
+Workspaces are created in ../<repo-name>-workspaces/<name>
+Configure files/dirs to copy in .workspace-config:
+
+  [copy-files]
+  .env
+  .envrc
+
+  [copy-dirs]
+  node_modules
+  vendor/bundle
+
+  [symlink-files]
+  .envrc
+
+  [symlink-dirs]
+  .direnv
+
+  [post-add]
+  bundle install
+  yarn install
+EOF
+  exit 1
+}
+
+get_repo_name() {
+  basename "$(jj root)"
+}
+
+get_workspaces_dir() {
+  local repo_name
+  repo_name=$(get_repo_name)
+  echo "$(dirname "$(jj root)")/${repo_name}-workspaces"
+}
+
+get_main_root() {
+  jj root
+}
+
+resolve_workspace() {
+  local prefix="$1"
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+
+  [[ ! -d "$workspaces_dir" ]] && return 1
+
+  local matches=()
+  for dir in "$workspaces_dir"/*/; do
+    [[ ! -d "$dir" ]] && continue
+    local name
+    name=$(basename "$dir")
+    if [[ "$name" == "$prefix"* ]]; then
+      matches+=("$name")
+    fi
+  done
+
+  if [[ ${#matches[@]} -eq 0 ]]; then
+    echo "Error: No workspace matching '$prefix'" >&2
+    return 1
+  elif [[ ${#matches[@]} -gt 1 ]]; then
+    echo "Error: '$prefix' matches multiple workspaces: ${matches[*]}" >&2
+    return 1
+  fi
+
+  echo "${matches[0]}"
+}
+
+load_config() {
+  COPY_FILES=()
+  COPY_DIRS=()
+  SYMLINK_FILES=()
+  SYMLINK_DIRS=()
+  POST_ADD_COMMANDS=()
+
+  local config_file
+  config_file="$(get_main_root)/.workspace-config"
+
+  [[ ! -f "$config_file" ]] && return
+
+  local current_section=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" ]] && continue
+
+    if [[ "$line" == "[copy-files]" ]]; then
+      current_section="copy-files"
+    elif [[ "$line" == "[copy-dirs]" ]]; then
+      current_section="copy-dirs"
+    elif [[ "$line" == "[symlink-files]" ]]; then
+      current_section="symlink-files"
+    elif [[ "$line" == "[symlink-dirs]" ]]; then
+      current_section="symlink-dirs"
+    elif [[ "$line" == "[post-add]" ]]; then
+      current_section="post-add"
+    elif [[ "$current_section" == "copy-files" ]]; then
+      COPY_FILES+=("$line")
+    elif [[ "$current_section" == "copy-dirs" ]]; then
+      COPY_DIRS+=("$line")
+    elif [[ "$current_section" == "symlink-files" ]]; then
+      SYMLINK_FILES+=("$line")
+    elif [[ "$current_section" == "symlink-dirs" ]]; then
+      SYMLINK_DIRS+=("$line")
+    elif [[ "$current_section" == "post-add" ]]; then
+      POST_ADD_COMMANDS+=("$line")
+    fi
+  done < "$config_file"
+}
+
+copy_items() {
+  local src_root="$1"
+  local dest_root="$2"
+
+  load_config
+
+  for pattern in "${COPY_FILES[@]}"; do
+    shopt -s nullglob
+    for file in "$src_root"/$pattern; do
+      if [[ -f "$file" ]]; then
+        local rel_path="${file#$src_root/}"
+        echo "Copying $rel_path"
+        mkdir -p "$(dirname "$dest_root/$rel_path")"
+        cp "$file" "$dest_root/$rel_path"
+      fi
+    done
+    shopt -u nullglob
+  done
+
+  for dir in "${COPY_DIRS[@]}"; do
+    if [[ -d "$src_root/$dir" ]]; then
+      echo "Copying $dir/"
+      mkdir -p "$(dirname "$dest_root/$dir")"
+      cp -R "$src_root/$dir" "$dest_root/$dir"
+    fi
+  done
+
+  for pattern in "${SYMLINK_FILES[@]}"; do
+    shopt -s nullglob
+    for file in "$src_root"/$pattern; do
+      if [[ -f "$file" ]]; then
+        local rel_path="${file#$src_root/}"
+        echo "Symlinking $rel_path"
+        mkdir -p "$(dirname "$dest_root/$rel_path")"
+        ln -s "$file" "$dest_root/$rel_path"
+      fi
+    done
+    shopt -u nullglob
+  done
+
+  for dir in "${SYMLINK_DIRS[@]}"; do
+    if [[ -d "$src_root/$dir" ]]; then
+      echo "Symlinking $dir/"
+      mkdir -p "$(dirname "$dest_root/$dir")"
+      ln -s "$src_root/$dir" "$dest_root/$dir"
+    fi
+  done
+}
+
+cmd_add() {
+  local revision=""
+  if [[ "${1:-}" == "-r" ]]; then
+    revision="${2:-}"
+    [[ -z "$revision" ]] && usage
+    shift 2
+  fi
+
+  local name="${1:-}"
+  [[ -z "$name" ]] && usage
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  local workspace_path="$workspaces_dir/$name"
+
+  if [[ -d "$workspace_path" ]]; then
+    echo "Error: Workspace '$name' already exists at $workspace_path"
+    exit 1
+  fi
+
+  mkdir -p "$workspaces_dir"
+
+  echo "Creating workspace '$name' at $workspace_path"
+  if [[ -n "$revision" ]]; then
+    jj workspace add "$workspace_path" --name "$name" -r "$revision"
+  else
+    jj workspace add "$workspace_path" --name "$name"
+  fi
+
+  copy_items "$(get_main_root)" "$workspace_path"
+
+  local main_root
+  main_root=$(get_main_root)
+
+  # Symlink all tracked .gitignore files as .ignore (excludes ignored dirs like node_modules)
+  while IFS= read -r rel_path; do
+    [[ -z "$rel_path" ]] && continue
+    local dest="$workspace_path/$(dirname "$rel_path")/.ignore"
+    mkdir -p "$(dirname "$dest")"
+    ln -s .gitignore "$dest"
+  done < <(git -C "$main_root" ls-files --full-name '*.gitignore' 2>/dev/null)
+
+  if [[ ${#POST_ADD_COMMANDS[@]} -gt 0 ]]; then
+    echo ""
+    echo "Running post-add commands..."
+    for cmd in "${POST_ADD_COMMANDS[@]}"; do
+      echo "$ $cmd"
+      (cd "$workspace_path" && eval "$cmd")
+    done
+  fi
+
+  echo ""
+  echo "Workspace created: $workspace_path"
+}
+
+cmd_list() {
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+
+  echo "Workspaces in $workspaces_dir:"
+  echo ""
+
+  jj workspace list
+}
+
+cmd_remove() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  local workspace_path="$workspaces_dir/$name"
+
+  echo "Will delete: $workspace_path"
+  read -p "Remove workspace '$name'? [y/N] " -n 1 -r
+  echo
+  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+    echo "Cancelled"
+    exit 0
+  fi
+
+  jj workspace forget "$name"
+  rm -rf "$workspace_path"
+  echo "Workspace removed"
+}
+
+cmd_claude() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  local workspace_path="$workspaces_dir/$name"
+
+  cd "$workspace_path"
+  exec claude
+}
+
+cmd_shell() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  local workspace_path="$workspaces_dir/$name"
+
+  cd "$workspace_path"
+  exec "$SHELL"
+}
+
+cmd_find() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  echo "$workspaces_dir/$name"
+}
+
+cmd_in_workspace() {
+  local prefix="${1:-}"
+  shift
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  local workspace_path="$workspaces_dir/$name"
+
+  cd "$workspace_path"
+  "$@"
+}
+
+cmd_push() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+
+  ensure_bookmark "$name" "$workspaces_dir/$name"
+  jj git push -b "$name"
+}
+
+ensure_bookmark() {
+  local name="$1"
+  local workspace_path="$2"
+  if ! jj bookmark list "$name" --no-pager | grep -q "$name"; then
+    (cd "$workspace_path" && jj bookmark create "$name" -r 'closest_pushable(@)')
+  fi
+}
+
+cmd_pr() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+
+  ensure_bookmark "$name" "$workspaces_dir/$name"
+  jj git push -b "$name"
+  jj pr "$name"
+}
+
+[[ $# -lt 1 ]] && usage
+
+command="$1"
+shift
+
+case "$command" in
+  add|a)
+    cmd_add "$@"
+    ;;
+  list|l)
+    cmd_list
+    ;;
+  remove|rm)
+    cmd_remove "$@"
+    ;;
+  claude|c)
+    cmd_claude "$@"
+    ;;
+  shell|s)
+    cmd_shell "$@"
+    ;;
+  find|f)
+    cmd_find "$@"
+    ;;
+  update-stale|u)
+    cmd_in_workspace "$1" jj workspace update-stale
+    ;;
+  retrunk|re)
+    cmd_in_workspace "$1" jj retrunk
+    ;;
+  tug|t)
+    name=$(resolve_workspace "$1") || exit 1
+    workspaces_dir=$(get_workspaces_dir)
+    ensure_bookmark "$name" "$workspaces_dir/$name"
+    jj tug "$name"
+    ;;
+  push|p)
+    cmd_push "$1"
+    ;;
+  pr)
+    cmd_pr "$1"
+    ;;
+  *)
+    usage
+    ;;
+esac
