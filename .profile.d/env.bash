@@ -1,1 +1,2 @@
 export EDITOR=emacsclient
+export SEMMY_PUSH_BRANCHES_AFTER_RELEASE=on
