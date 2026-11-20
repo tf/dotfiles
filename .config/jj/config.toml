@@ -104,6 +104,7 @@ up = ["util", "exec", "--", "bash", "-c", """
 jj git fetch --remote 'origin | upstream'
 jj retrunk
 jj simplify-parents
+jj git push --remote origin --bookmark master
 """]
 
 [revset-aliases]

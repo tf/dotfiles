@@ -397,7 +397,7 @@ case "$command" in
     name=$(resolve_workspace "$1") || exit 1
     workspaces_dir=$(get_workspaces_dir)
     ensure_bookmark "$name" "$workspaces_dir/$name"
-    jj tug "$name"
+    (cd "$workspaces_dir/$name" && jj tug "$name")
     ;;
   push|p)
     cmd_push "$1"

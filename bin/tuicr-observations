@@ -1,0 +1,47 @@
+#!/bin/sh
+# Receives a directory of review observations from tuicr in
+# $TUICR_OBSERVATIONS_DIR (observations_command in ~/.config/tuicr/config.toml).
+# A non-zero exit makes tuicr resend them on the next export. Output on stderr
+# of a successful run is shown as a warning in tuicr.
+set -e
+
+case "$TUICR_REPO" in
+  "$HOME/code/pageflow" | "$HOME/code/pageflow-workspaces/"*)
+    notes="$HOME/code/handbook"
+    dir="review-observations"
+    ;;
+  *)
+    echo "No observations destination for $TUICR_REPO" >&2
+    exit 1
+    ;;
+esac
+
+quietly() {
+  output=$("$@" 2>&1) || {
+    printf '%s\n' "$output" | grep -m1 '^Error:' || printf '%s\n' "$output" | tail -n1
+    return 1
+  }
+}
+
+sync_main() {
+  quietly jj git fetch || return 1
+  if [ -n "$(jj log --no-graph -r 'present(main@origin)' -T commit_id 2>/dev/null)" ]; then
+    quietly jj rebase -b @- -d main@origin || return 1
+  fi
+  quietly jj git push --bookmark main
+}
+
+repo=$(basename "$TUICR_REPO")
+target="$dir/$(date +%Y-%m-%dT%H-%M-%S)-$repo"
+
+cd "$notes"
+mkdir -p "$dir"
+cp -r "$TUICR_OBSERVATIONS_DIR" "$target"
+quietly jj commit -m "Add review observations from $repo" "$target" >&2
+quietly jj bookmark set main -r @- >&2
+
+# A failed push must not fail the script: tuicr would resend and duplicate the
+# commit. The next successful push includes the unpushed commits.
+if ! error=$(sync_main); then
+  echo "Push failed: $error" >&2
+fi
