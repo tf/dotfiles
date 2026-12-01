@@ -6,17 +6,17 @@ usage() {
 Usage: ww <command> [args]
 
 Commands:
-  add [-r rev] <name>  Create a new workspace and bookmark
-  list          List workspaces
-  remove <name> Remove a workspace
-  claude <name> Run claude in workspace
-  shell <name>  Open subshell in workspace (exit to return)
-  find <name>   Print workspace path
-  update-stale <name>  Update stale workspace
-  retrunk <name>       Rebase workspace stack onto trunk
-  tug <name>           Move workspace bookmark to closest pushable commit
-  push <name>          Push workspace bookmark
-  pr <name>            Create PR for workspace bookmark
+  add, a [-r rev] <name>    Create a new workspace and bookmark
+  list, l                   List workspaces
+  remove, rm <name>         Remove a workspace
+  claude, c <name>          Run claude in workspace
+  shell, s <name>           Open subshell in workspace (exit to return)
+  find, f <name>            Print workspace path
+  update-stale, u <name>    Update stale workspace
+  retrunk, re <name>        Rebase workspace stack onto trunk
+  tug, t <name>             Move workspace bookmark to closest pushable commit
+  push, p <name>            Push workspace bookmark
+  pr <name>                 Create PR for workspace bookmark
 
 Workspaces are created in ../<repo-name>-workspaces/<name>
 Configure files/dirs to copy in .workspace-config:
