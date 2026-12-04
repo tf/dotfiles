@@ -1,7 +1,7 @@
 ---
 name: gl
 description: Create a GitLab issue in pageflow/issues describing the work started in the current session and add a -gl-<id> suffix to the closest jj bookmark, or, when run in the main repo root, set up a <name>-gl-<id> ww workspace and start a fresh session there, briefed with a handoff when the first argument is handoff, or a fork of this session when it is fork. Pass -t for triage mode, which only creates the issue. Pass #<id> to start work on an existing issue instead of creating one. Pass -f <freshdesk-ticket-url> [context] to add a follow-up reminder to the issue.
-argument-hint: "[handoff | fork] [-t | #id] [-f freshdesk-ticket-url [context]]"
+argument-hint: "[handoff | fork] [-t | #id] [-r revision] [-f freshdesk-ticket-url [context]]"
 ---
 
 Arguments: $ARGUMENTS
@@ -75,7 +75,7 @@ Print the issue URL, the labels, the assigned milestone if any, and, if changed,
 ## Set up a workspace
 
 1. Name the workspace `<name>-gl-<id>`, with `<name>` short lowercase kebab-case derived from the session's work, or from the issue title when the session has no work yet.
-2. Create the workspace and its bookmark from master without the slow post-add commands: `ww add --no-setup -r master <name>-gl-<id>`.
+2. Create the workspace and its bookmark without the slow post-add commands, based on the revision given with `-r <revision>` in the arguments, or on master otherwise: `ww add --no-setup -r <revision> <name>-gl-<id>`.
 3. Run the post-add commands in an Emacs buffer next to the forked session. The buffer closes itself when setup succeeds and stays open with the error when it fails:
 
    ```
