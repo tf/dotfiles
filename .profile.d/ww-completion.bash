@@ -2,13 +2,13 @@ _ww() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
 
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=($(compgen -W "add list remove prune claude shell find update-stale retrunk tug push pr" -- "$cur"))
+    COMPREPLY=($(compgen -W "add list remove prune setup claude shell find update-stale retrunk tug push pr" -- "$cur"))
     return
   fi
 
   if [[ $COMP_CWORD -eq 2 ]]; then
     case "${COMP_WORDS[1]}" in
-      remove|rm|claude|c|shell|s|find|f|update-stale|u|retrunk|re|tug|t|push|p|pr)
+      remove|rm|setup|claude|c|shell|s|find|f|update-stale|u|retrunk|re|tug|t|push|p|pr)
         COMPREPLY=($(compgen -W "$(_ww_workspace_names)" -- "$cur"))
         ;;
     esac

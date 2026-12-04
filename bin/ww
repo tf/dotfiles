@@ -6,9 +6,11 @@ usage() {
 Usage: ww <command> [args]
 
 Commands:
-  add, a [-r rev] [--bare] <name>
+  add, a [-r rev] [--bare | --no-setup] <name>
                             Create a new workspace and bookmark
-                            (--bare: no bookmark, no post-add commands)
+                            (--bare: no bookmark, no post-add commands,
+                            --no-setup: no post-add commands)
+  setup <name>              Run the post-add commands in a workspace
   list, l                   List workspaces
   remove, rm [-y] <name>    Remove a workspace (-y skips confirmation)
   prune [-y]                Remove workspaces without non-empty or described
@@ -206,6 +208,7 @@ copy_items() {
 cmd_add() {
   local revision=""
   local bare=""
+  local no_setup=""
   while [[ "${1:-}" == -* ]]; do
     case "$1" in
       -r)
@@ -215,6 +218,10 @@ cmd_add() {
         ;;
       --bare)
         bare=1
+        shift
+        ;;
+      --no-setup)
+        no_setup=1
         shift
         ;;
       *)
@@ -262,17 +269,35 @@ cmd_add() {
     ln -s .gitignore "$dest"
   done < <(git -C "$main_root" ls-files --full-name '*.gitignore' 2>/dev/null)
 
-  if [[ -z "$bare" && ${#POST_ADD_COMMANDS[@]} -gt 0 ]]; then
-    echo ""
-    echo "Running post-add commands..."
-    for cmd in "${POST_ADD_COMMANDS[@]}"; do
-      echo "$ $cmd"
-      (cd "$workspace_path" && eval "$cmd")
-    done
+  if [[ -z "$bare" && -z "$no_setup" ]]; then
+    run_post_add_commands "$workspace_path"
   fi
 
   echo ""
   echo "Workspace created: $workspace_path"
+}
+
+cmd_setup() {
+  local prefix="${1:-}"
+  [[ -z "$prefix" ]] && usage
+
+  local name
+  name=$(resolve_workspace "$prefix") || exit 1
+
+  load_config
+  run_post_add_commands "$(get_workspaces_dir)/$name"
+}
+
+run_post_add_commands() {
+  local workspace_path="$1"
+  [[ ${#POST_ADD_COMMANDS[@]} -eq 0 ]] && return
+
+  echo ""
+  echo "Running post-add commands..."
+  for cmd in "${POST_ADD_COMMANDS[@]}"; do
+    echo "$ $cmd"
+    (cd "$workspace_path" && eval "$cmd")
+  done
 }
 
 cmd_list() {
@@ -495,6 +520,9 @@ case "$command" in
     ;;
   prune)
     cmd_prune "$@"
+    ;;
+  setup)
+    cmd_setup "$@"
     ;;
   claude|c)
     cmd_claude "$@"
