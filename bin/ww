@@ -6,9 +6,11 @@ usage() {
 Usage: ww <command> [args]
 
 Commands:
-  add, a [-r rev] <name>    Create a new workspace and bookmark
+  add, a [-r rev] [--bare] <name>
+                            Create a new workspace and bookmark
+                            (--bare: no bookmark, no post-add commands)
   list, l                   List workspaces
-  remove, rm <name>         Remove a workspace
+  remove, rm [-y] <name>    Remove a workspace (-y skips confirmation)
   claude, c <name>          Run claude in workspace
   shell, s <name>           Open subshell in workspace (exit to return)
   find, f <name>            Print workspace path
@@ -43,17 +45,25 @@ EOF
 }
 
 get_repo_name() {
-  basename "$(jj root)"
+  basename "$(get_main_root)"
 }
 
 get_workspaces_dir() {
-  local repo_name
-  repo_name=$(get_repo_name)
-  echo "$(dirname "$(jj root)")/${repo_name}-workspaces"
+  local main_root
+  main_root=$(get_main_root)
+  echo "$(dirname "$main_root")/$(basename "$main_root")-workspaces"
 }
 
 get_main_root() {
-  jj root
+  local root
+  root=$(jj root)
+
+  # Secondary workspaces store the path to the main repo in .jj/repo
+  if [[ -f "$root/.jj/repo" ]]; then
+    dirname "$(dirname "$(realpath "$root/.jj/$(cat "$root/.jj/repo")")")"
+  else
+    echo "$root"
+  fi
 }
 
 resolve_workspace() {
@@ -62,6 +72,11 @@ resolve_workspace() {
   workspaces_dir=$(get_workspaces_dir)
 
   [[ ! -d "$workspaces_dir" ]] && return 1
+
+  if [[ -d "$workspaces_dir/$prefix" ]]; then
+    echo "$prefix"
+    return
+  fi
 
   local matches=()
   for dir in "$workspaces_dir"/*/; do
@@ -178,11 +193,23 @@ copy_items() {
 
 cmd_add() {
   local revision=""
-  if [[ "${1:-}" == "-r" ]]; then
-    revision="${2:-}"
-    [[ -z "$revision" ]] && usage
-    shift 2
-  fi
+  local bare=""
+  while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+      -r)
+        revision="${2:-}"
+        [[ -z "$revision" ]] && usage
+        shift 2
+        ;;
+      --bare)
+        bare=1
+        shift
+        ;;
+      *)
+        usage
+        ;;
+    esac
+  done
 
   local name="${1:-}"
   [[ -z "$name" ]] && usage
@@ -205,8 +232,10 @@ cmd_add() {
     jj workspace add "$workspace_path" --name "$name"
   fi
 
-  echo "Creating bookmark '$name'"
-  (cd "$workspace_path" && jj bookmark create "$name" -r @)
+  if [[ -z "$bare" ]]; then
+    echo "Creating bookmark '$name'"
+    (cd "$workspace_path" && jj bookmark create "$name" -r @)
+  fi
 
   copy_items "$(get_main_root)" "$workspace_path"
 
@@ -221,7 +250,7 @@ cmd_add() {
     ln -s .gitignore "$dest"
   done < <(git -C "$main_root" ls-files --full-name '*.gitignore' 2>/dev/null)
 
-  if [[ ${#POST_ADD_COMMANDS[@]} -gt 0 ]]; then
+  if [[ -z "$bare" && ${#POST_ADD_COMMANDS[@]} -gt 0 ]]; then
     echo ""
     echo "Running post-add commands..."
     for cmd in "${POST_ADD_COMMANDS[@]}"; do
@@ -245,6 +274,12 @@ cmd_list() {
 }
 
 cmd_remove() {
+  local confirmed=""
+  if [[ "${1:-}" == "-y" ]]; then
+    confirmed=1
+    shift
+  fi
+
   local prefix="${1:-}"
   [[ -z "$prefix" ]] && usage
 
@@ -256,11 +291,13 @@ cmd_remove() {
   local workspace_path="$workspaces_dir/$name"
 
   echo "Will delete: $workspace_path"
-  read -p "Remove workspace '$name'? [y/N] " -n 1 -r
-  echo
-  if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-    echo "Cancelled"
-    exit 0
+  if [[ -z "$confirmed" ]]; then
+    read -p "Remove workspace '$name'? [y/N] " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+      echo "Cancelled"
+      exit 0
+    fi
   fi
 
   jj workspace forget "$name"
