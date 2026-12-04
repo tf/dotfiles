@@ -58,36 +58,11 @@ fi
 
 # create a pull request using `gh` for a given bookmark or closest_bookmark(@)
 # usage: jj pr [bookmark] [extra gh pr create args...]
-pr = ["util", "exec", "--", "bash", "-c", """
-if [ "x$1" = "x" ]; then
-  bookmark=$(jj log -r 'closest_bookmark(@)' -T 'bookmarks' --no-graph | cut -d ' ' -f 1 | tr -d '*')
-else
-  bookmark="$1"
-  shift
-fi
-owner=$(git remote get-url origin | sed -E 's#.*[:/]([^/]+)/[^/]+(\\.git)?$#\\1#')
-jj git push -b "$bookmark"
-gh pr create -w --head "$owner:$bookmark" "$@"
-""", ""]
+pr = ["util", "exec", "--", "jj-review", "pr"]
 
 # create a merge request on GitLab for a given bookmark or closest_bookmark(@)
 # usage: jj mr [bookmark]
-mr = ["util", "exec", "--", "bash", "-c", """
-if [ "x$1" = "x" ]; then
-  bookmark=$(jj log -r 'closest_bookmark(@)' -T 'bookmarks' --no-graph | cut -d ' ' -f 1 | tr -d '*')
-else
-  bookmark="$1"
-  shift
-fi
-remote=$(git remote get-url origin)
-case "$remote" in
-  git@*) base=$(echo "$remote" | sed -E 's#^git@([^:]+):(.+)$#https://\\1/\\2#') ;;
-  *)     base="$remote" ;;
-esac
-base="${base%.git}"
-jj git push -b "$bookmark"
-xdg-open "$base/-/merge_requests/new?merge_request[source_branch]=$bookmark"
-""", ""]
+mr = ["util", "exec", "--", "jj-review", "mr"]
 
 # create a bookmark on closest pushable, push it, and open a PR
 # usage: jj prb <bookmark-name> [extra gh pr create args...]

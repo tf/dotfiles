@@ -1,0 +1,110 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  cat <<EOF
+Usage: jj-review pr|mr [bookmark] [extra gh pr create args...]
+
+Push a bookmark (default: closest_bookmark(@)) and open a GitHub pull
+request (pr) or GitLab merge request (mr) with a prefilled title and
+description. For merge requests from bookmarks ending in -gl-<n>,
+"pageflow/issues#<n>" is appended to the description.
+EOF
+}
+
+main() {
+  local kind="${1:-}"
+  shift || true
+
+  local bookmark
+  if [ -z "${1:-}" ]; then
+    bookmark=$(closest_bookmark)
+  else
+    bookmark="$1"
+  fi
+  shift || true
+
+  local title body
+  title=$(suggested_title "$bookmark")
+  body=$(suggested_body "$bookmark")
+
+  case "$kind" in
+    pr) open_pull_request "$bookmark" "$title" "$body" "$@" ;;
+    mr) open_merge_request "$bookmark" "$title" "$(with_issue_reference "$bookmark" "$body")" ;;
+    *) usage >&2; exit 1 ;;
+  esac
+}
+
+open_pull_request() {
+  local bookmark="$1" title="$2" body="$3"
+  shift 3
+  local owner
+  owner=$(git remote get-url origin | sed -E 's#.*[:/]([^/]+)/[^/]+(\.git)?$#\1#')
+  jj git push -b "$bookmark"
+  gh pr create -w --head "$owner:$bookmark" --title "$title" --body "$body" "$@"
+}
+
+open_merge_request() {
+  local bookmark="$1" title="$2" body="$3"
+  local base
+  base=$(git remote get-url origin)
+  case "$base" in
+    git@*) base=$(echo "$base" | sed -E 's#^git@([^:]+):(.+)$#https://\1/\2#') ;;
+  esac
+  base="${base%.git}"
+  jj git push -b "$bookmark"
+  xdg-open "$base/-/merge_requests/new?merge_request[source_branch]=$(uri "$bookmark")&merge_request[title]=$(uri "$title")&merge_request[description]=$(uri "$body")"
+}
+
+closest_bookmark() {
+  jj log -r 'closest_bookmark(@)' -T 'bookmarks' --no-graph | cut -d ' ' -f 1 | tr -d '*'
+}
+
+suggested_title() {
+  local bookmark="$1"
+  if [ "$(commit_count "$bookmark")" -eq 1 ]; then
+    jj log -r "$bookmark" --no-graph -T 'description.first_line()'
+  else
+    echo "$bookmark"
+  fi
+}
+
+suggested_body() {
+  local bookmark="$1"
+  if [ "$(commit_count "$bookmark")" -eq 1 ]; then
+    jj log -r "$bookmark" --no-graph -T description | sed '1d' | sed '/./,$!d'
+  else
+    jj log -r "trunk()..$bookmark" --no-graph --reversed \
+      -T '"- " ++ description.first_line() ++ "\n"'
+  fi
+}
+
+with_issue_reference() {
+  local bookmark="$1" body="$2" issue
+  issue=$(gitlab_issue "$bookmark")
+  if [ -n "$issue" ]; then
+    if [ -n "$body" ]; then
+      printf '%s\n\n%s\n' "$body" "$issue"
+    else
+      printf '%s\n' "$issue"
+    fi
+  else
+    printf '%s\n' "$body"
+  fi
+}
+
+commit_count() {
+  jj log -r "trunk()..$1" --no-graph -T '"x"' | wc -c
+}
+
+gitlab_issue() {
+  if [[ "$1" =~ -gl-([0-9]+)$ ]]; then
+    echo "pageflow/issues#${BASH_REMATCH[1]}"
+  fi
+}
+
+uri() {
+  jq -rn --arg s "$1" '$s|@uri'
+}
+
+main "$@"
