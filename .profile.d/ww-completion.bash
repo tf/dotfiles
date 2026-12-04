@@ -2,7 +2,7 @@ _ww() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
 
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=($(compgen -W "add list remove claude shell find update-stale retrunk tug push pr" -- "$cur"))
+    COMPREPLY=($(compgen -W "add list remove prune claude shell find update-stale retrunk tug push pr" -- "$cur"))
     return
   fi
 

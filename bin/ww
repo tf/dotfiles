@@ -11,6 +11,10 @@ Commands:
                             (--bare: no bookmark, no post-add commands)
   list, l                   List workspaces
   remove, rm [-y] <name>    Remove a workspace (-y skips confirmation)
+  prune [-y]                Remove workspaces without non-empty or described
+                            non-trunk changes, abandoning their empty changes
+                            and bookmarks (-y skips confirmation). Workspaces
+                            matching a [prune-keep] prefix are kept
   claude, c <name>          Run claude in workspace
   shell, s <name>           Open subshell in workspace (exit to return)
   find, f <name>            Print workspace path
@@ -40,6 +44,9 @@ Configure files/dirs to copy in .workspace-config:
   [post-add]
   bundle install
   yarn install
+
+  [prune-keep]
+  main-
 EOF
   exit 1
 }
@@ -105,6 +112,7 @@ load_config() {
   SYMLINK_FILES=()
   SYMLINK_DIRS=()
   POST_ADD_COMMANDS=()
+  PRUNE_KEEP_PREFIXES=()
 
   local config_file
   config_file="$(get_main_root)/.workspace-config"
@@ -128,6 +136,8 @@ load_config() {
       current_section="symlink-dirs"
     elif [[ "$line" == "[post-add]" ]]; then
       current_section="post-add"
+    elif [[ "$line" == "[prune-keep]" ]]; then
+      current_section="prune-keep"
     elif [[ "$current_section" == "copy-files" ]]; then
       COPY_FILES+=("$line")
     elif [[ "$current_section" == "copy-dirs" ]]; then
@@ -138,6 +148,8 @@ load_config() {
       SYMLINK_DIRS+=("$line")
     elif [[ "$current_section" == "post-add" ]]; then
       POST_ADD_COMMANDS+=("$line")
+    elif [[ "$current_section" == "prune-keep" ]]; then
+      PRUNE_KEEP_PREFIXES+=("$line")
     fi
   done < "$config_file"
 }
@@ -305,6 +317,72 @@ cmd_remove() {
   echo "Workspace removed"
 }
 
+cmd_prune() {
+  local confirmed=""
+  if [[ "${1:-}" == "-y" ]]; then
+    confirmed=1
+    shift
+  fi
+
+  local workspaces_dir
+  workspaces_dir=$(get_workspaces_dir)
+  [[ ! -d "$workspaces_dir" ]] && { echo "No workspaces"; exit 0; }
+
+  load_config
+
+  local prunable=()
+  for dir in "$workspaces_dir"/*/; do
+    [[ ! -d "$dir" ]] && continue
+    local name
+    name=$(basename "$dir")
+    if ! is_kept_on_prune "$name" && has_no_work "$dir"; then
+      prunable+=("$name")
+    fi
+  done
+
+  if [[ ${#prunable[@]} -eq 0 ]]; then
+    echo "No workspaces to prune"
+    exit 0
+  fi
+
+  echo "Will delete:"
+  for name in "${prunable[@]}"; do
+    echo "  $workspaces_dir/$name"
+  done
+
+  if [[ -z "$confirmed" ]]; then
+    read -p "Remove ${#prunable[@]} workspace(s)? [y/N] " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+      echo "Cancelled"
+      exit 0
+    fi
+  fi
+
+  for name in "${prunable[@]}"; do
+    jj abandon -r "::\"$name\"@ ~ ::trunk()"
+    jj workspace forget "$name"
+    rm -rf "${workspaces_dir:?}/$name"
+    echo "Removed $name"
+  done
+}
+
+is_kept_on_prune() {
+  local name="$1"
+  for prefix in "${PRUNE_KEEP_PREFIXES[@]}"; do
+    [[ "$name" == "$prefix"* ]] && return 0
+  done
+  return 1
+}
+
+has_no_work() {
+  local workspace_path="$1"
+  local output
+  output=$(cd "$workspace_path" && jj log --no-graph --limit 1 -T 'change_id' \
+    -r '(::@ ~ ::trunk()) ~ (empty() & description(exact:""))' 2>/dev/null) || return 1
+  [[ -z "$output" ]]
+}
+
 cmd_claude() {
   local prefix="${1:-}"
   [[ -z "$prefix" ]] && usage
@@ -414,6 +492,9 @@ case "$command" in
     ;;
   remove|rm)
     cmd_remove "$@"
+    ;;
+  prune)
+    cmd_prune "$@"
     ;;
   claude|c)
     cmd_claude "$@"
