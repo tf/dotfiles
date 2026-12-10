@@ -70,3 +70,6 @@
 	process = git-lfs filter-process
 	required = true
 	clean = git-lfs clean -- %f
+[credential "https://gitlab.codevise.de"]
+	helper = 
+	helper = !/home/tfischbach/bin/glab auth git-credential
