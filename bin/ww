@@ -13,10 +13,12 @@ Commands:
   setup <name>              Run the post-add commands in a workspace
   list, l                   List workspaces
   remove, rm [-y] <name>    Remove a workspace (-y skips confirmation)
-  prune [-y]                Remove workspaces without non-empty or described
-                            non-trunk changes, abandoning their empty changes
-                            and bookmarks (-y skips confirmation). Workspaces
-                            matching a [prune-keep] prefix are kept
+  prune [-y] [-n]           Remove workspaces without non-empty, described or
+                            unpushed bookmarked non-trunk changes, abandoning
+                            their empty changes and bookmarks (-y skips
+                            confirmation, -n only prints the names of the
+                            workspaces it would remove). Workspaces matching
+                            a [prune-keep] prefix are kept
   claude, c <name>          Run claude in workspace
   shell, s <name>           Open subshell in workspace (exit to return)
   find, f <name>            Print workspace path
@@ -344,26 +346,57 @@ cmd_remove() {
 
 cmd_prune() {
   local confirmed=""
-  if [[ "${1:-}" == "-y" ]]; then
-    confirmed=1
-    shift
-  fi
+  local dry_run=""
+  while [[ "${1:-}" == -* ]]; do
+    case "$1" in
+      -y)
+        confirmed=1
+        shift
+        ;;
+      -n|--dry-run)
+        dry_run=1
+        shift
+        ;;
+      *)
+        usage
+        ;;
+    esac
+  done
 
   local workspaces_dir
   workspaces_dir=$(get_workspaces_dir)
-  [[ ! -d "$workspaces_dir" ]] && { echo "No workspaces"; exit 0; }
+  if [[ ! -d "$workspaces_dir" ]]; then
+    [[ -z "$dry_run" ]] && echo "No workspaces"
+    exit 0
+  fi
 
   load_config
 
-  local prunable=()
+  local results_dir
+  results_dir=$(mktemp -d)
+  local name
   for dir in "$workspaces_dir"/*/; do
     [[ ! -d "$dir" ]] && continue
-    local name
     name=$(basename "$dir")
-    if ! is_kept_on_prune "$name" && has_no_work "$dir"; then
+    if ! is_kept_on_prune "$name"; then
+      (if has_no_work "$dir"; then touch "$results_dir/$name"; fi) &
+    fi
+  done
+  wait
+
+  local prunable=()
+  for dir in "$workspaces_dir"/*/; do
+    name=$(basename "$dir")
+    if [[ -e "$results_dir/$name" ]]; then
       prunable+=("$name")
     fi
   done
+  rm -rf "$results_dir"
+
+  if [[ -n "$dry_run" ]]; then
+    [[ ${#prunable[@]} -gt 0 ]] && printf '%s\n' "${prunable[@]}"
+    exit 0
+  fi
 
   if [[ ${#prunable[@]} -eq 0 ]]; then
     echo "No workspaces to prune"
@@ -404,7 +437,8 @@ has_no_work() {
   local workspace_path="$1"
   local output
   output=$(cd "$workspace_path" && jj log --no-graph --limit 1 -T 'change_id' \
-    -r '(::@ ~ ::trunk()) ~ (empty() & description(exact:""))' 2>/dev/null) || return 1
+    -r '(::@ ~ ::trunk()) & (~(empty() & description(exact:"")) | (bookmarks() ~ remote_bookmarks()))' \
+    2>/dev/null) || return 1
   [[ -z "$output" ]]
 }
 
